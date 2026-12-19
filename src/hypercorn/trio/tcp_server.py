@@ -81,6 +81,10 @@ class TCPServer:
 
     async def protocol_send(self, event: Event) -> None:
         if isinstance(event, RawData):
+            # h11 may have completed a message without producing wire bytes.
+            if not event.data:
+                await trio.lowlevel.checkpoint_if_cancelled()
+                return
             async with self.send_lock:
                 try:
                     with trio.CancelScope() as cancel_scope:
