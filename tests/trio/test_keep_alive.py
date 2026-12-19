@@ -120,3 +120,21 @@ async def test_http1_keep_alive_pipelining(
     await client_stream.receive_some(2**16)
     await trio.sleep(2 * KEEP_ALIVE_TIMEOUT)
     await client_stream.send_all(b"")
+
+
+@pytest.mark.trio
+@pytest.mark.parametrize("after_response", [False, True])
+async def test_http1_keep_alive_peer_eof(
+    client_stream: ClientStream, autojump_clock: trio.testing.MockClock, after_response: bool
+) -> None:
+    """Close on peer EOF without waiting for the initial or recycled idle timer."""
+    if after_response:
+        await client_stream.send_all(b"GET / HTTP/1.1\r\nHost: hypercorn\r\n\r\n")
+        assert await client_stream.receive_some(2**16)
+
+    # Immediate EOF can race the transition back to idle.
+    await trio.testing.wait_all_tasks_blocked()
+    before = autojump_clock.current_time()
+    await client_stream.send_eof()
+    assert await client_stream.receive_some(2**16) == b""
+    assert autojump_clock.current_time() == before
