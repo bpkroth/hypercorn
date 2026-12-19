@@ -1,24 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from functools import wraps
 
 import trio
 
 from ..typing import Event, SingleTask, TaskGroup
 
 
-def _cancel_wrapper(func: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
-    @wraps(func)
-    async def wrapper(
-        task_status: trio.TaskStatus[trio.CancelScope] = trio.TASK_STATUS_IGNORED,
-    ) -> None:
-        cancel_scope = trio.CancelScope()
-        task_status.started(cancel_scope)
-        with cancel_scope:
-            await func()
-
-    return wrapper
+async def _run_task(scope: trio.CancelScope, action: Callable[[], Awaitable[None]]) -> None:
+    with scope:
+        await trio.lowlevel.checkpoint_if_cancelled()
+        await action()
 
 
 class TrioSingleTask:
@@ -30,7 +22,10 @@ class TrioSingleTask:
         async with self._lock:
             if self._handle is not None:
                 self._handle.cancel()
-            self._handle = await task_group._nursery.start(_cancel_wrapper(action))  # type: ignore
+            # Publish the cancellation handle without waiting for the timer's first turn.
+            scope = trio.CancelScope()
+            task_group.spawn(_run_task, scope, action)
+            self._handle = scope
 
     async def stop(self) -> None:
         async with self._lock:
