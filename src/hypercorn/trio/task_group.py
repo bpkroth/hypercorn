@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, suppress
 from types import TracebackType
 from typing import Any
 
@@ -56,17 +56,34 @@ class TaskGroup:
         app_send_channel, app_receive_channel = trio.open_memory_channel[ASGIReceiveEvent](
             config.max_app_queue_size
         )
+
+        async def receive() -> ASGIReceiveEvent:
+            """Deliver buffered events before reporting the HTTP disconnect."""
+            try:
+                return await app_receive_channel.receive()
+            except trio.EndOfChannel:
+                return {"type": "http.disconnect"}
+
+        async def put(message: ASGIReceiveEvent) -> None:
+            """Let a response close its own input even if the app queue is full."""
+            if message["type"] == "http.disconnect":
+                await app_send_channel.aclose()
+            else:
+                # An early response can close the channel during a blocked body send.
+                with suppress(trio.ClosedResourceError):
+                    await app_send_channel.send(message)
+
         self._nursery.start_soon(
             _handle,
             app,
             config,
             scope,
-            app_receive_channel.receive,
+            receive,
             send,
             trio.to_thread.run_sync,
             trio.from_thread.run,
         )
-        return app_send_channel.send
+        return put
 
     def spawn(self, func: Callable, *args: Any) -> None:
         self._nursery.start_soon(func, *args)

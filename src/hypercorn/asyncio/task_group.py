@@ -47,6 +47,41 @@ class TaskGroup:
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
     ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
         app_queue: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue(config.max_app_queue_size)
+        disconnected = False
+        writable: asyncio.Event | None = None
+
+        async def receive() -> ASGIReceiveEvent:
+            """Drain queued request events before reporting a deferred disconnect."""
+            if disconnected and app_queue.empty():
+                return {"type": "http.disconnect"}
+            message = await app_queue.get()
+            if writable is not None:
+                writable.set()
+            return message
+
+        async def put(message: ASGIReceiveEvent) -> None:
+            """A final response must not wait for the sending app to free a slot."""
+            nonlocal disconnected, writable
+            if writable is None and not app_queue.full():
+                app_queue.put_nowait(message)
+                return
+
+            # A body producer may still be waiting even if a slot just opened.
+            if message["type"] == "http.disconnect":
+                disconnected = True
+                if writable is not None:
+                    writable.set()
+                if not app_queue.full():
+                    app_queue.put_nowait(message)
+                return
+
+            while app_queue.full() and not disconnected:
+                if writable is None:
+                    writable = asyncio.Event()
+                writable.clear()
+                await writable.wait()
+            if not disconnected:
+                app_queue.put_nowait(message)
 
         def _call_soon(func: Callable, *args: Any) -> Any:
             future = asyncio.run_coroutine_threadsafe(func(*args), self._loop)
@@ -57,12 +92,12 @@ class TaskGroup:
             app,
             config,
             scope,
-            app_queue.get,
+            receive,
             send,
             partial(self._loop.run_in_executor, None),
             _call_soon,
         )
-        return app_queue.put
+        return put
 
     def spawn(self, func: Callable, *args: Any) -> None:
         self._task_group.create_task(func(*args))
