@@ -308,14 +308,19 @@ class WorkerContext(Protocol):
         pass
 
 
+AppInput = tuple[Callable[[ASGIReceiveEvent], Awaitable[None]], Callable[[], None]]
+
+
 class TaskGroup(Protocol):
+    closed_error: type[Exception]
+
     async def spawn_app(
         self,
         app: AppWrapper,
         config: Config,
         scope: Scope,
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
-    ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
+    ) -> AppInput:
         pass
 
     def spawn(self, func: Callable, *args: Any) -> None:

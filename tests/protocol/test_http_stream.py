@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, cast
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 import pytest_asyncio
@@ -34,6 +34,8 @@ async def _stream() -> HTTPStream:
         AsyncMock(), Config(), WorkerContext(None), AsyncMock(), False, None, None, AsyncMock(), 1
     )
     stream.app_put = AsyncMock()
+    stream.app_close = Mock()
+    stream.task_group.spawn_app.return_value = (stream.app_put, stream.app_close)  # type: ignore
     stream.config._log = AsyncMock(spec=Logger)
     return stream
 
@@ -140,10 +142,9 @@ async def test_handle_body(stream: HTTPStream) -> None:
 @pytest.mark.asyncio
 async def test_handle_end_body(stream: HTTPStream) -> None:
     stream.app_state = AppState.RESPONSE
-    stream.app_put = AsyncMock()
     await stream.handle(EndBody(stream_id=1))
-    stream.app_put.assert_called()
-    assert stream.app_put.call_args_list == [
+    stream.app_put.assert_called()  # type: ignore
+    assert stream.app_put.call_args_list == [  # type: ignore
         call({"type": "http.request", "body": b"", "more_body": False})
     ]
 
@@ -161,8 +162,7 @@ async def test_handle_closed(stream: HTTPStream) -> None:
         )
     )
     await stream.handle(StreamClosed(stream_id=1))
-    stream.app_put.assert_called()  # type: ignore
-    assert stream.app_put.call_args_list == [call({"type": "http.disconnect"})]  # type: ignore
+    stream.app_close.assert_called_once_with()  # type: ignore
 
 
 @pytest.mark.asyncio
@@ -283,9 +283,9 @@ async def test_send_trailers(stream: HTTPStream, te: bytes) -> None:
     await stream.app_send(
         cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"Body"})
     )
-    stream.app_put.assert_not_called()  # type: ignore
+    stream.app_close.assert_not_called()  # type: ignore
     await stream.app_send({"type": "http.response.trailers", "headers": [(b"X", b"V")]})
-    stream.app_put.assert_awaited_once_with({"type": "http.disconnect"})  # type: ignore
+    stream.app_close.assert_called_once_with()  # type: ignore
     assert stream.send.call_args_list == [  # type: ignore
         call(Response(stream_id=1, headers=[], status_code=200)),
         call(Body(stream_id=1, data=b"Body")),
@@ -443,6 +443,4 @@ async def test_closure(stream: HTTPStream) -> None:
     assert stream.closed
     await stream.handle(StreamClosed(stream_id=1))
     assert stream.closed
-    # It is important that the disconnect message has only been sent
-    # once.
-    assert stream.app_put.call_args_list == [call({"type": "http.disconnect"})]
+    stream.app_close.assert_called_once_with()

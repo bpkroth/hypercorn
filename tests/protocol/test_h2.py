@@ -116,7 +116,7 @@ async def test_protocol_handle_protocol_error() -> None:
         Mock(),
         Config(),
         WorkerContext(None),
-        AsyncMock(),
+        _task_group(),
         ConnectionState({}),
         False,
         None,
@@ -134,7 +134,7 @@ async def test_protocol_handle_ordinary_connect() -> None:
         Mock(),
         Config(),
         WorkerContext(None),
-        AsyncMock(),
+        _task_group(),
         ConnectionState({}),
         False,
         None,
@@ -154,13 +154,20 @@ async def test_protocol_handle_ordinary_connect() -> None:
     assert isinstance(events[1], StreamReset)
 
 
+def _task_group() -> AsyncMock:
+    """Allow HTTP/2 to deliver data and close request input independently."""
+    group = AsyncMock()
+    group.spawn_app.return_value = (AsyncMock(), Mock())
+    return group
+
+
 @pytest.mark.asyncio
 async def test_protocol_keep_alive_max_requests() -> None:
     protocol = H2Protocol(
         Mock(),
         Config(),
         WorkerContext(None),
-        AsyncMock(),
+        _task_group(),
         ConnectionState({}),
         False,
         None,
@@ -194,7 +201,7 @@ async def test_protocol_early_response() -> None:
             Mock(),
             Config(),
             WorkerContext(None),
-            AsyncMock(),
+            _task_group(),
             ConnectionState({}),
             False,
             None,
@@ -233,7 +240,7 @@ async def test_protocol_stream_reset_wakes_pending_send_with_zero_window() -> No
             Mock(),
             Config(),
             WorkerContext(None),
-            AsyncMock(),
+            _task_group(),
             ConnectionState({}),
             False,
             None,
@@ -278,7 +285,7 @@ async def test_protocol_close_wakes_pending_send_and_frees_buffer() -> None:
         Mock(),
         Config(),
         WorkerContext(None),
-        AsyncMock(),
+        _task_group(),
         ConnectionState({}),
         False,
         None,
@@ -316,7 +323,7 @@ async def test_protocol_close_frees_buffer_after_stream_already_popped() -> None
         Mock(),
         Config(),
         WorkerContext(None),
-        AsyncMock(),
+        _task_group(),
         ConnectionState({}),
         False,
         None,
@@ -356,7 +363,7 @@ async def test_protocol_stream_reset_wakes_pending_drain() -> None:
         Mock(),
         Config(),
         WorkerContext(None),
-        AsyncMock(),
+        _task_group(),
         ConnectionState({}),
         False,
         None,

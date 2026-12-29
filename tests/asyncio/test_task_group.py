@@ -24,10 +24,10 @@ async def test_spawn_app(http_scope: HTTPScope) -> None:
 
     app_queue: asyncio.Queue = asyncio.Queue()
     async with TaskGroup(event_loop) as task_group:
-        put = await task_group.spawn_app(
+        _, close = await task_group.spawn_app(
             ASGIWrapper(_echo_app), Config(), http_scope, app_queue.put
         )
-        await put({"type": "http.disconnect"})
+        close()
         assert (await app_queue.get()) == {"type": "http.disconnect"}
 
 

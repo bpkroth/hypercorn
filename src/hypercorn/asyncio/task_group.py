@@ -7,7 +7,14 @@ from types import TracebackType
 from typing import Any
 
 from ..config import Config
-from ..typing import AppWrapper, ASGIReceiveCallable, ASGIReceiveEvent, ASGISendEvent, Scope
+from ..typing import (
+    AppInput,
+    AppWrapper,
+    ASGIReceiveCallable,
+    ASGIReceiveEvent,
+    ASGISendEvent,
+    Scope,
+)
 from ..utils import ClientDisconnectedError
 
 
@@ -39,6 +46,8 @@ async def _handle(
 
 
 class TaskGroup:
+    closed_error: type[Exception] = asyncio.QueueShutDown
+
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self._task_group = asyncio.TaskGroup()
@@ -49,7 +58,7 @@ class TaskGroup:
         config: Config,
         scope: Scope,
         send: Callable[[ASGISendEvent | None], Awaitable[None]],
-    ) -> Callable[[ASGIReceiveEvent], Awaitable[None]]:
+    ) -> AppInput:
         app_queue: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue(config.max_app_queue_size)
 
         async def receive() -> ASGIReceiveEvent:
@@ -58,17 +67,6 @@ class TaskGroup:
                 return await app_queue.get()
             except asyncio.QueueShutDown:
                 return {"type": "http.disconnect"}
-
-        async def put(message: ASGIReceiveEvent) -> None:
-            """Let a response close its own input even if the app queue is full."""
-            if message["type"] == "http.disconnect":
-                app_queue.shutdown()
-            else:
-                try:
-                    await app_queue.put(message)
-                except asyncio.QueueShutDown:
-                    # An early response can finish while the body producer is blocked.
-                    pass
 
         def _call_soon(func: Callable, *args: Any) -> Any:
             future = asyncio.run_coroutine_threadsafe(func(*args), self._loop)
@@ -84,7 +82,7 @@ class TaskGroup:
             partial(self._loop.run_in_executor, None),
             _call_soon,
         )
-        return put
+        return app_queue.put, app_queue.shutdown
 
     def spawn(self, func: Callable, *args: Any) -> None:
         self._task_group.create_task(func(*args))

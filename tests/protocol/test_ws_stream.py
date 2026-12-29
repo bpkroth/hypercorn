@@ -169,7 +169,7 @@ async def _stream() -> WSStream:
     stream = WSStream(
         AsyncMock(), Config(), WorkerContext(None), AsyncMock(), False, None, None, AsyncMock(), 1
     )
-    stream.task_group.spawn_app.return_value = AsyncMock()  # type: ignore
+    stream.task_group.spawn_app.return_value = (AsyncMock(), None)  # type: ignore
     stream.app_put = AsyncMock()
     stream.config._log = AsyncMock(spec=Logger)
     return stream

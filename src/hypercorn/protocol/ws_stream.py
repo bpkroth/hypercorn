@@ -262,7 +262,7 @@ class WSStream:
                     await self.send(StreamClosed(stream_id=self.stream_id))
                 else:
                     self.app_state = AppState.HANDSHAKE
-                    self.app_put = await self.task_group.spawn_app(
+                    self.app_put, _ = await self.task_group.spawn_app(
                         self.app, self.config, self.scope, self.app_send
                     )
                     await self.app_put({"type": "websocket.connect"})
